@@ -277,6 +277,17 @@ jobs:
           if gh pr view sync/upstream --json number > /dev/null 2>&1; then
             gh pr edit sync/upstream --body "$body"
           else
-            gh pr create --base main --head sync/upstream --title "sync: game source from upstream" --body "$body"
+            # Right after the push GitHub sometimes does not know the branch yet: the compare
+            # comes back empty and PR creation fails with "Head sha can't be blank".
+            for attempt in 1 2 3 4 5 6; do
+              if gh pr create --base main --head sync/upstream --title "sync: game source from upstream" --body "$body"; then
+                break
+              fi
+              if [ "$attempt" = 6 ]; then
+                echo "::error::Could not open the sync PR after 6 attempts"
+                exit 1
+              fi
+              sleep $((attempt * 10))
+            done
           fi
           gh pr merge sync/upstream --auto --squash || echo "::warning::Auto-merge is not enabled; the PR is open for review"
