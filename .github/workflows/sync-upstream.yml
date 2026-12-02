@@ -58,7 +58,7 @@ jobs:
           git checkout origin/main -- packaging
           git checkout origin/main -- crates/horizon-release-sign/release-keys.txt \
             README.md AGENTS.md install.ps1 install.sh build.ps1 docs/launcher-commands.md \
-            tools/ci/apt_install.sh tools/ci/nightly.py tools/ci/sign_release.sh
+            tools/ci/apt_install.sh tools/ci/nightly.py tools/ci/sign_release.sh world-atlas
           # Upstream declares hooks in Rust now; a stale fork copy makes its build script fail.
           if git cat-file -e FETCH_HEAD:native-hooks.json 2>/dev/null; then
             git checkout origin/main -- native-hooks.json
@@ -156,22 +156,20 @@ jobs:
           fi
           # Upstream dropped the trait-injection API the launcher still uses to build native
           # mods pinned to older source revisions. Put that API beside upstream's generated one.
-          if ! grep -q 'pub fn inject' crates/horizon-mod-api-gen/src/lib.rs; then
+          # This crate comes from upstream and the compat files live in origin/main, so copy them
+          # from there: deriving them from a build.rs is what broke once upstream rewrote it.
+          if ! grep -q 'inject_compat::inject' crates/horizon-mod-api-gen/src/lib.rs; then
             git show origin/main:crates/horizon-mod-api-gen/src/injection.rs > crates/horizon-mod-api-gen/src/injection.rs
-            git show origin/main:crates/horizon-mod-api-gen/src/build.rs > "$RUNNER_TEMP/fork-mod-api-build.rs"
+            git show origin/main:crates/horizon-mod-api-gen/src/inject_compat.rs > crates/horizon-mod-api-gen/src/inject_compat.rs
             python3 - <<'PY'
           from pathlib import Path
-          import os
-          src = Path(os.environ['RUNNER_TEMP'] + '/fork-mod-api-build.rs').read_text()
-          start = src.index('#[derive(serde::Deserialize)]')
-          end = src.index('\n}\n', src.index('file.items.extend(structs);')) + len('\n}\n')
-          body = 'use quote::ToTokens;\nuse std::collections::HashSet;\n\n' + src[start:end]
-          Path('crates/horizon-mod-api-gen/src/inject_compat.rs').write_text(body)
           p = Path('crates/horizon-mod-api-gen/src/lib.rs')
           s = p.read_text()
-          s = s.replace('pub use catalog::DECLARATIONS;',
-                        'pub use catalog::DECLARATIONS;\nmod injection;\npub use injection::{TraitContract, TraitInjection};\nmod inject_compat;\npub use inject_compat::inject;', 1)
-          p.write_text(s)
+          anchor = 'pub use catalog::DECLARATIONS;'
+          if anchor in s and 'mod injection;' not in s:
+              s = s.replace(anchor,
+                            anchor + '\nmod injection;\npub use injection::{TraitContract, TraitInjection};\nmod inject_compat;\npub use inject_compat::inject;', 1)
+              p.write_text(s)
           PY
           fi
           # Upstream's modpack porter now takes the hosts it may download from.
