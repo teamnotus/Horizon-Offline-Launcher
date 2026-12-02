@@ -73,7 +73,10 @@ jobs:
           git checkout origin/main -- crates/horizon-official/src/lib.rs
           # Upstream's shader API now checks its version while reading a pack; the fork's registry
           # still refers to the type that API removed. Keep the crate compiling on both trees.
-          if ! grep -Rsq 'pub enum Api' crates/horizon-shader-api/src; then
+          # `crates/horizon-mods` comes from origin/main, so once a sync has been merged the patch
+          # is already there: applying it twice would fail on its own anchor.
+          if ! grep -Rsq 'pub enum Api' crates/horizon-shader-api/src \
+            && ! grep -q 'horizon_shader_api::API.to_owned()' crates/horizon-mods/src/index.rs; then
             python3 - <<'PY'
           from pathlib import Path
           p = Path('crates/horizon-mods/src/index.rs')
