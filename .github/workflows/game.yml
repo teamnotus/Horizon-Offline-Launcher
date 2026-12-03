@@ -41,6 +41,7 @@ jobs:
             rustflags: -C target-feature=+crt-static
           - name: windows-arm64
             os: windows-latest
+            targets: aarch64-pc-windows-msvc
             target: aarch64-pc-windows-msvc
             asset: horizon-windows-arm64.zip
             suffix: .exe
@@ -52,6 +53,7 @@ jobs:
           # natively there and cross-compile the Apple Silicon one.
           - name: macos
             os: macos-15-intel
+            targets: x86_64-apple-darwin,aarch64-apple-darwin
             target: x86_64-apple-darwin
             asset: horizon-macos-x64.zip
             other_target: aarch64-apple-darwin
@@ -71,7 +73,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}${{ matrix.other_target }}
+          targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: game-${{ matrix.name }}
