@@ -46,11 +46,16 @@ jobs:
             suffix: .exe
             rustflags: -C target-feature=+crt-static
             optional: true
+          # GitHub's arm64 macOS pool drops jobs before they get a runner ("not acquired ...
+          # after multiple attempts"), and a second arm64 job only doubles the chance. The Intel
+          # image has its own pool, four cores and both SDK slices: build the Intel archive
+          # natively there and cross-compile the Apple Silicon one.
           - name: macos
-            os: macos-15
-            asset: horizon-macos-arm64.zip
-            other_target: x86_64-apple-darwin
-            other_asset: horizon-macos-x64.zip
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: horizon-macos-x64.zip
+            other_target: aarch64-apple-darwin
+            other_asset: horizon-macos-arm64.zip
             suffix: ""
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.optional == true }}
@@ -116,8 +121,8 @@ jobs:
             rm -rf dist/horizon
           }
           package "${{ matrix.target }}" "${{ matrix.asset }}" "${{ matrix.suffix }}"
-          # GitHub's macOS queue often drops a second job before it gets a runner, and a dropped
-          # job failed the whole Nightly. One runner builds the Intel archive too.
+          # Intel macOS runners are in a separate pool from the arm64 ones that keep dropping
+          # jobs; one Intel runner builds both slices of the Nightly.
           if [[ -n "${{ matrix.other_target }}" ]]; then
             package "${{ matrix.other_target }}" "${{ matrix.other_asset }}" "${{ matrix.suffix }}"
           fi
