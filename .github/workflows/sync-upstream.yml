@@ -106,16 +106,8 @@ jobs:
           p.write_text(s)
           PY
           git add -A
-          if git diff --cached --quiet origin/main; then
-            echo "up_to_date=1" >> "$GITHUB_OUTPUT"
-            echo "Upstream is already here"
-            exit 0
-          fi
-          echo "up_to_date=0" >> "$GITHUB_OUTPUT"
           echo "upstream=$(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_OUTPUT"
-          git diff --cached --stat | tail -20
       - name: The fork's offline guarantees survive the sync
-        if: steps.sync.outputs.up_to_date == '0'
         run: |
           set -euo pipefail
           grep -q 'teamnotus/Horizon-Offline-Launcher' launcher/src/backend.rs
@@ -127,7 +119,6 @@ jobs:
           ! grep -Rqs 'links.official_server\|pub official_server\|fn add_official' launcher/src
           ! grep -Rqs 'horizon_official_servers::HOOKS' crates/horizon-official/src/lib.rs
       - name: Adapt the launcher to upstream's current APIs
-        if: steps.sync.outputs.up_to_date == '0'
         run: |
           set -euo pipefail
           # Upstream moved NBT to horizon-core; the launcher imports it from horizon-world.
@@ -211,8 +202,24 @@ jobs:
             python3 .github/scripts/adapt_upstream.py
           fi
           git add -A
+      # The patches above re-add what this fork keeps on top of upstream, so the comparison has
+      # to wait for them: done earlier, the sync always saw a difference, committed an empty
+      # tree and tried to open a PR with no commits. The lockfiles are left out because the
+      # build below regenerates the fork's extra workspace members into them.
+      - name: Decide whether upstream is already here
+        id: state
+        run: |
+          set -euo pipefail
+          git add -A
+          if git diff --cached --quiet origin/main -- . ':(exclude)Cargo.lock' ':(exclude)launcher/Cargo.lock'; then
+            echo "up_to_date=1" >> "$GITHUB_OUTPUT"
+            echo "Upstream is already here"
+          else
+            echo "up_to_date=0" >> "$GITHUB_OUTPUT"
+            git diff --cached --stat | tail -20
+          fi
       - name: Rebuild the exporter classes when the pinned game files change
-        if: steps.sync.outputs.up_to_date == '0'
+        if: steps.state.outputs.up_to_date == '0'
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/exporters"
@@ -255,14 +262,14 @@ jobs:
           tar -czf exporters.tar.gz -C "$bundle" manifest.json client server
           git add exporters.tar.gz
       - name: Build and test the result
-        if: steps.sync.outputs.up_to_date == '0'
+        if: steps.state.outputs.up_to_date == '0'
         run: |
           set -euo pipefail
           cargo check --workspace
           (cd launcher && cargo test --release)
           git add Cargo.lock launcher/Cargo.lock
       - name: Push and open the PR
-        if: steps.sync.outputs.up_to_date == '0'
+        if: steps.state.outputs.up_to_date == '0'
         env:
           GH_TOKEN: ${{ secrets.SYNC_PAT }}
         run: |

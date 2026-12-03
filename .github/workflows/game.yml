@@ -49,11 +49,8 @@ jobs:
           - name: macos
             os: macos-15
             asset: horizon-macos-arm64.zip
-            suffix: ""
-          - name: macos-x64
-            os: macos-15
-            target: x86_64-apple-darwin
-            asset: horizon-macos-x64.zip
+            other_target: x86_64-apple-darwin
+            other_asset: horizon-macos-x64.zip
             suffix: ""
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.optional == true }}
@@ -69,7 +66,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }}${{ matrix.other_target }}
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: game-${{ matrix.name }}
@@ -80,45 +77,59 @@ jobs:
         run: |
           set -euo pipefail
           # macOS runners use bash 3.2, where expanding an empty array under `set -u` fails.
-          target_args=""
-          if [[ -n "${{ matrix.target }}" ]]; then target_args="--target ${{ matrix.target }}"; fi
-          cargo build --release --locked $target_args \
-            -p horizon-game --bin horizon-client \
-            -p horizon-client-lib --bin horizon-ctl \
-            -p horizon-prepare --bin horizon-prepare \
-            -p horizon-server --bin horizon-server
-          out=target/release; [[ -n "${{ matrix.target }}" ]] && out="target/${{ matrix.target }}/release"
-          mkdir -p dist/horizon
-          for program in horizon-client horizon-ctl horizon-prepare horizon-server; do
-            cp "$out/$program${{ matrix.suffix }}" "dist/horizon/$program${{ matrix.suffix }}"
-            chmod +x "dist/horizon/$program${{ matrix.suffix }}"
-          done
-          # The launcher reads these from its installed version to pin Mojang's files and to
-          # compile the vanilla exporters when the archive has no precompiled bundle.
-          cp research-lock.json LICENSE dist/horizon/
-          mkdir -p dist/horizon/crates/horizon-prepare \
-                   dist/horizon/mods/horizon/src/test/java/dev/horizonlab/parity
-          cp -r crates/horizon-prepare/. dist/horizon/crates/horizon-prepare/
-          cp -r mods/horizon/src/test/java/dev/horizonlab/parity/. \
-                dist/horizon/mods/horizon/src/test/java/dev/horizonlab/parity/
-          # The exporter classes compiled from those sources against the pinned jars: without
-          # them a player would need a JDK installed. Stored as one archive, never loose .class.
-          mkdir -p dist/horizon/exporters
-          tar -xzf exporters.tar.gz -C dist/horizon/exporters
+          package() {
+            local target="$1" asset="$2" suffix="$3"
+            local target_args=""
+            if [[ -n "$target" ]]; then target_args="--target $target"; fi
+            cargo build --release --locked $target_args \
+              -p horizon-game --bin horizon-client \
+              -p horizon-client-lib --bin horizon-ctl \
+              -p horizon-prepare --bin horizon-prepare \
+              -p horizon-server --bin horizon-server
+            local out=target/release
+            if [[ -n "$target" ]]; then out="target/$target/release"; fi
+            mkdir -p dist/horizon
+            for program in horizon-client horizon-ctl horizon-prepare horizon-server; do
+              cp "$out/$program$suffix" "dist/horizon/$program$suffix"
+              chmod +x "dist/horizon/$program$suffix"
+            done
+            # The launcher reads these from its installed version to pin Mojang's files and to
+            # compile the vanilla exporters when the archive has no precompiled bundle.
+            cp research-lock.json LICENSE dist/horizon/
+            mkdir -p dist/horizon/crates/horizon-prepare \
+                     dist/horizon/mods/horizon/src/test/java/dev/horizonlab/parity
+            cp -r crates/horizon-prepare/. dist/horizon/crates/horizon-prepare/
+            cp -r mods/horizon/src/test/java/dev/horizonlab/parity/. \
+                  dist/horizon/mods/horizon/src/test/java/dev/horizonlab/parity/
+            # The exporter classes compiled from those sources against the pinned jars: without
+            # them a player would need a JDK installed. Stored as one archive, never loose .class.
+            mkdir -p dist/horizon/exporters
+            tar -xzf exporters.tar.gz -C dist/horizon/exporters
+            (
+              cd dist
+              case "$asset" in
+                *.tar.gz) tar -czf "$asset" horizon ;;
+                *.zip) if [[ "$RUNNER_OS" == Windows ]]; then 7z a -tzip "$asset" horizon > /dev/null
+                       else ditto -c -k --norsrc --noextattr --noqtn --keepParent horizon "$asset"; fi ;;
+              esac
+            )
+            rm -rf dist/horizon
+          }
+          package "${{ matrix.target }}" "${{ matrix.asset }}" "${{ matrix.suffix }}"
+          # GitHub's macOS queue often drops a second job before it gets a runner, and a dropped
+          # job failed the whole Nightly. One runner builds the Intel archive too.
+          if [[ -n "${{ matrix.other_target }}" ]]; then
+            package "${{ matrix.other_target }}" "${{ matrix.other_asset }}" "${{ matrix.suffix }}"
+          fi
           # What the game reports as its version; the release's own version is in the tag.
           echo "HORIZON_VERSION=nightly-$(date -u +%F)-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
-          cd dist
-          case "${{ matrix.asset }}" in
-            *.tar.gz) tar -czf "${{ matrix.asset }}" horizon ;;
-            *.zip) if [[ "$RUNNER_OS" == Windows ]]; then 7z a -tzip "${{ matrix.asset }}" horizon > /dev/null
-                   else ditto -c -k --norsrc --noextattr --noqtn --keepParent horizon "${{ matrix.asset }}"; fi ;;
-          esac
-          rm -rf horizon
-          ls -l
+          ls -l dist
       - uses: actions/upload-artifact@v4
         with:
           name: game-${{ matrix.name }}
-          path: dist/${{ matrix.asset }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
 
   release:
     needs: build
